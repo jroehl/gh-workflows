@@ -48,6 +48,10 @@ export async function completeOpenAI({ model, entry, system, user, maxTokens = M
         // JSON mode, not json_schema: one prompt and one answer shape for every
         // transport, validated by the critic and refuter wrappers either way.
         response_format: { type: "json_object" },
+        // From GPT-5.6 on, implicit caching bills the whole prompt as a cache write at 1.25x
+        // the input rate. A review's diff is never sent twice, so the cache is never read and
+        // the surcharge buys nothing; explicit mode with no breakpoint writes no cache.
+        prompt_cache_options: { mode: "explicit" },
         messages: [
           { role: "developer", content: system },
           { role: "user", content: user },
