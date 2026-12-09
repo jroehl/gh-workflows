@@ -45,6 +45,7 @@ test("openai: success sends the API model with JSON mode and max_completion_toke
   assert.equal(c.kind, "openai");
   assert.equal(c.body.model, "gpt-6.1-sol");
   assert.deepEqual(c.body.response_format, { type: "json_object" });
+  assert.deepEqual(c.body.prompt_cache_options, { mode: "explicit" }, "a review never rereads its prompt, so it must write no cache");
   assert.equal(c.body.max_completion_tokens, 32_000);
   assert.equal(c.body.max_tokens, undefined);
   assert.equal(c.body.provider, undefined, "OpenAI has no max_price");
