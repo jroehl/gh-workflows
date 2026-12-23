@@ -15,11 +15,16 @@ the nineteen. One of them, `jroehl/3d`, stayed on a pre-v2 pin with a red review
 
 ```bash
 gh api 'user/repos?per_page=100' --paginate --jq '.[] | select(.archived|not) | .full_name' |
-  xargs -P 8 -n 1 sh -c 'gh api "repos/$1/contents/.github/workflows/pr-review.yml" \
-    -H "Accept: application/vnd.github.raw" 2>/dev/null | grep -o "gh-workflows@.*" | sed "s|^|$1 |"' _
+  xargs -P 8 -n 1 sh -c '
+    if out=$(gh api "repos/$1/contents/.github/workflows/pr-review.yml" \
+        -H "Accept: application/vnd.github.raw" 2>&1)
+    then printf "%s\n" "$out" | grep -o "gh-workflows@.*" | sed "s|^|$1 |"
+    else case $out in *"HTTP 404"*) ;; *) echo "$1 READ FAILED: ${out##*gh: }" ;; esac
+    fi' _
 ```
 
-It reads default branches only. web.giga-hamburg and simple-frame take the bump on
+A `READ FAILED` line is a repo whose pin is unknown, so rerun before trusting the list. The
+command reads default branches only. web.giga-hamburg and simple-frame take the bump on
 **staging** and reach `main` on their next promotion.
 
 Renovate offers the digest bump on giga only, monthly and without automerge. The others run
