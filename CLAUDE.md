@@ -5,16 +5,27 @@ refuter from another family attacks each finding, survivors are posted as one Gi
 review. `README.md` carries the research the design rests on and the user-facing flags.
 This file is the parts that are easy to get wrong.
 
-## Changes here do not reach anyone until fourteen repos move
+## Changes here do not reach anyone until every consumer moves its pin
 
-Consumers pin this action by SHA, so a merge to `main` changes nothing for them. This file
-listed three of them until 2026-11-05, when a code search found fourteen, half of them on an
-older pin. Find them with `gh search code 'jroehl/gh-workflows' --owner HINTERLAND-software`
-rather than trusting a list. On 2026-11-05 every one got a PR moving it to `968b32d` in
-`.github/workflows/pr-review.yml`: homelab (merged), infrastructure, frooma, meal-planner,
-Dalbi, five-minutes, the two `lambda.*-estate-api` repos and four `web.*` sites on `main`,
-plus web.giga-hamburg and simple-frame on **staging**, which reach main on their next
-promotion.
+Consumers pin this action by SHA, so a merge to `main` changes nothing for them. On
+2026-12-23 there were nineteen, under five owners, all on v2.0.0 or v2.0.1. Do not trust that
+number or `gh search code`: the search is limited to what GitHub has indexed and missed two of
+the nineteen. One of them, `jroehl/3d`, stayed on a pre-v2 pin with a red review check until
+2026-12-19 because no sweep had found it. Read the workflow file from every repo instead:
+
+```bash
+gh api 'user/repos?per_page=100' --paginate --jq '.[] | select(.archived|not) | .full_name' |
+  xargs -P 8 -n 1 sh -c '
+    if out=$(gh api "repos/$1/contents/.github/workflows/pr-review.yml" \
+        -H "Accept: application/vnd.github.raw" 2>&1)
+    then printf "%s\n" "$out" | grep -o "gh-workflows@.*" | sed "s|^|$1 |"
+    else case $out in *"HTTP 404"*) ;; *) echo "$1 READ FAILED: ${out##*gh: }" ;; esac
+    fi' _
+```
+
+A `READ FAILED` line is a repo whose pin is unknown, so rerun before trusting the list. The
+command reads default branches only. web.giga-hamburg and simple-frame take the bump on
+**staging** and reach `main` on their next promotion.
 
 Renovate offers the digest bump on giga only, monthly and without automerge. The others run
 Dependabot, which resolves actions to releases or tags, so a branch-pinned SHA is invisible
