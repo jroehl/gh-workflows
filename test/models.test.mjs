@@ -62,11 +62,26 @@ test("familyOf maps every transport of a vendor to one family", () => {
   assert.equal(familyOf("x-ai/grok-4.3"), "x-ai");
 });
 
+// Entries whose price has not been read off OpenRouter yet. They carry checked: null
+// rather than a date for a check that did not happen; the live check moves them out.
+const UNVERIFIED = ["openai/gpt-5.1-codex"];
+
 test("registry prices are numbers for every listed model", () => {
   for (const m of registry.models) {
     assert.equal(typeof m.in_usd_per_m, "number", m.id);
     assert.equal(typeof m.out_usd_per_m, "number", m.id);
-    assert.equal(m.checked, "2026-11-27", m.id);
+    if (UNVERIFIED.includes(m.id)) assert.equal(m.checked, null, m.id);
+    else assert.equal(m.checked, "2026-11-27", m.id);
+  }
+});
+
+test("openai/gpt-5.1-codex, the pre-v2 default critic, is allowed as critic and as fallback", () => {
+  for (const role of ["critic", "fallback"]) {
+    const m = resolveModel("openai/gpt-5.1-codex", role);
+    assert.equal(m.family, "openai");
+    assert.equal(m.transport, "openrouter");
+    assert.equal(m.in_usd_per_m, 1.25);
+    assert.equal(m.out_usd_per_m, 10);
   }
 });
 

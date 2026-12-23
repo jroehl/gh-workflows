@@ -164,7 +164,9 @@ critic.
 capable critic but an expensive one: on a 42k-character diff it spent 24k reasoning
 tokens and 25 cents, against 724 tokens and 1.6 cents for `x-ai/grok-4.3`. Budget for
 it if you pick it: the token ceiling is shared with reasoning, and a critic that runs
-out of ceiling returns an empty string rather than an error.
+out of ceiling returns an empty string rather than an error. It is on the allowlist as an
+explicit `critic-model` or `critic-fallback-model`, never in a chain, because callers still
+on an action from before v2 pass it on every run.
 
 [arXiv 2408.10495]: https://arxiv.org/abs/2408.10495
 [NeurIPS 2024]: https://arxiv.org/abs/2404.13076

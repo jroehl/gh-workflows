@@ -427,6 +427,54 @@ test("OpenRouter 403 on grok fails over to openai/gpt-6.1-sol", async () => {
   assert.equal(result.result.meta.chain.attempts[0].model, "x-ai/grok-4.3");
 });
 
+// The action before e32c63f defaulted the critic to openai/gpt-5.1-codex, passed both
+// model flags on every run and installed the CLI from main, so callers on that pin send
+// exactly this argv to today's CLI.
+test("cli: the pre-v2 action's argv (critic openai/gpt-5.1-codex, refuter gemini) runs the review", async () => {
+  const cwd = tempRepo();
+  const calls = fakeFetch({
+    answers: {
+      "openai/gpt-5.1-codex": [orReply(CRITIC_JSON)],
+      "google/gemini-3.1-pro-preview": [orReply(VERDICT_JSON)],
+    },
+  });
+  const { result } = await withEnv({ OPENROUTER_API_KEY: "k" }, () =>
+    main({
+      argv: ["--base", "HEAD~1", "--critic-model", "openai/gpt-5.1-codex", "--refuter-model", "google/gemini-3.1-pro-preview"],
+      cwd,
+    }),
+  );
+  assert.equal(result.code, 0);
+  const meta = result.result.meta;
+  assert.equal(meta.critic, "openai/gpt-5.1-codex");
+  assert.equal(meta.chain.attempts[0].model, "openai/gpt-5.1-codex");
+  const llm = calls.filter((c) => c.kind !== "github");
+  assert.deepEqual(llm.map((c) => c.model), ["openai/gpt-5.1-codex", "google/gemini-3.1-pro-preview"]);
+  // The registry price is the ceiling OpenRouter may charge; a wrong one makes it refuse.
+  assert.deepEqual(llm[0].body.provider, { max_price: { prompt: 1.25, completion: 10 } });
+});
+
+test("cli: --critic-fallback-model openai/gpt-5.1-codex alone takes over from grok and is costed from the registry", async () => {
+  const cwd = tempRepo();
+  fakeFetch({
+    answers: {
+      "x-ai/grok-4.3": [apiError(403, { error: { message: "flagged by moderation" } })],
+      // No usage.cost, so the cost can only come from the registry price.
+      "openai/gpt-5.1-codex": [orReply(CRITIC_JSON, { prompt_tokens: 1000, completion_tokens: 100 })],
+      ...refuterOk(),
+    },
+  });
+  const { result } = await withEnv({ OPENROUTER_API_KEY: "k" }, () =>
+    main({ argv: ["--base", "HEAD~1", "--critic-fallback-model", "openai/gpt-5.1-codex"], cwd }),
+  );
+  assert.equal(result.code, 0);
+  const meta = result.result.meta;
+  assert.equal(meta.chain.attempts[0].model, "x-ai/grok-4.3");
+  assert.equal(meta.critic, "openai/gpt-5.1-codex");
+  assert.ok(Math.abs(meta.cost.fallback - (1000 * 1.25 + 100 * 10) / 1e6) < 1e-12, `fallback ${meta.cost.fallback}`);
+  assert.equal(meta.cost.estimated, true);
+});
+
 test("OpenRouter 403 on the last link of a chain is still fatal", async () => {
   const link = { id: "x-ai/grok-4.3", family: "x-ai", transport: "openrouter" };
   fakeFetch({ answers: { "x-ai/grok-4.3": [apiError(403, { error: { message: "Forbidden" } })] } });
