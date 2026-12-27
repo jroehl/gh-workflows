@@ -66,20 +66,29 @@ runs:
     # Not actions/setup-node: on the self-hosted runners that serve most consumers it
     # extracts into a temp dir and copies into the tool cache, ~0.46 GB of SSD writes
     # per review for a CLI with no dependencies. The binary alone is enough.
+    #
+    # The diff goes to the model APIs over TLS, so the node that sends it must offer the
+    # post-quantum key exchange X25519MLKEM768. A runner's own node is reused only when
+    # it is the 24 line and its OpenSSL really accepts that group: a distro build linked
+    # against an older system OpenSSL reports a version but fails the probe.
     - name: Node
       shell: bash
       env:
-        NODE_VERSION: "22.23.4"
+        NODE_VERSION: "24.20.0"
       run: |
         set -euo pipefail
-        if command -v node >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ]; then
-          echo "using $(command -v node) $(node --version)"
+        probe='process.versions.node.split(".")[0] === "24" && require("tls").createSecureContext({ecdhCurve: "X25519MLKEM768"}) && console.log("ok")'
+        if command -v node >/dev/null && [ "$(node -e "$probe" 2>/dev/null || true)" = "ok" ]; then
+          echo "using $(command -v node) $(node --version), OpenSSL $(node -p process.versions.openssl), X25519MLKEM768 ok"
           exit 0
+        fi
+        if command -v node >/dev/null; then
+          echo "not using $(command -v node) $(node --version): not node 24 with X25519MLKEM768"
         fi
         case "$RUNNER_OS" in
           Linux) os=linux; sha=(sha256sum) ;;
           macOS) os=darwin; sha=(shasum -a 256) ;;
-          *) echo "::error::no node >= 20 on this $RUNNER_OS runner"; exit 1 ;;
+          *) echo "::error::no node 24 on this $RUNNER_OS runner"; exit 1 ;;
         esac
         case "$RUNNER_ARCH" in
           X64) arch=x64 ;;
@@ -98,8 +107,10 @@ runs:
           { echo "::error::checksum mismatch for ${file}"; exit 1; }
         tar -xJf "$dl/$file" -C "$dl/bin" --strip-components=2 "$top/bin/node"
         rm -f "$dl/$file" "$dl/SHASUMS256.txt"
+        [ "$("$dl/bin/node" -e "$probe" 2>/dev/null || true)" = "ok" ] ||
+          { echo "::error::node ${NODE_VERSION} does not offer X25519MLKEM768"; exit 1; }
         echo "$dl/bin" >> "$GITHUB_PATH"
-        "$dl/bin/node" --version
+        echo "downloaded $("$dl/bin/node" --version), OpenSSL $("$dl/bin/node" -p process.versions.openssl), X25519MLKEM768 ok"
 
     - name: Review
       shell: bash
@@ -121,6 +132,8 @@ runs:
         REPO: ${{ github.repository }}
       run: |
         set -euo pipefail
+        # The node this step resolves, which is the one that talks to the model APIs.
+        echo "review runs on $(command -v node) $(node --version), OpenSSL $(node -p process.versions.openssl)"
         base="${BASE:-origin/${GITHUB_BASE_REF:-main}}"
         args=(--base "$base" --pr "$PR" --repo "$REPO" --json pr-critic.json)
         # A model flag is passed only when set, so an unset input leaves the chains in
