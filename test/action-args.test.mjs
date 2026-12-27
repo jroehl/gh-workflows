@@ -35,8 +35,12 @@ function inputDefaults() {
 }
 
 function reviewStep() {
-  const start = ACTION.findIndex((l) => l.trim() === "- name: Review");
-  assert.ok(start > 0, "no Review step in action.yml");
+  return step("Review");
+}
+
+function step(name) {
+  const start = ACTION.findIndex((l) => l.trim() === `- name: ${name}`);
+  assert.ok(start > 0, `no ${name} step in action.yml`);
   const env = {};
   let i = start + 1;
   while (ACTION[i].trim() !== "env:") i++;
@@ -182,4 +186,45 @@ test("action: this repo's workflow passes both credit keys and no-skip on /criti
 
 test("action: bash -n accepts the Review step", () => {
   execFileSync("bash", ["-n", "-c", reviewStep().run]);
+});
+
+test("action: bash -n accepts the Node step", () => {
+  execFileSync("bash", ["-n", "-c", step("Node").run]);
+});
+
+// The Node step decides which node sends the diff, so both branches are pinned here
+// without reaching nodejs.org: an unknown RUNNER_OS ends the download branch early.
+function runNodeStep(pathDir) {
+  const { env, run } = step("Node");
+  const dir = mkdtempSync(join(tmpdir(), "node-step-"));
+  return spawnSync("bash", ["-c", run], {
+    encoding: "utf8",
+    env: {
+      PATH: `${pathDir}:/usr/bin:/bin`,
+      NODE_VERSION: JSON.parse(env.NODE_VERSION),
+      RUNNER_OS: "Plan9",
+      RUNNER_ARCH: "X64",
+      RUNNER_TEMP: dir,
+      GITHUB_PATH: join(dir, "path"),
+    },
+  });
+}
+
+test("action: Node step reuses a node 24 that offers X25519MLKEM768", { skip: process.versions.node.split(".")[0] !== "24" }, () => {
+  const r = runNodeStep(join(process.execPath, ".."));
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^using .* X25519MLKEM768 ok$/m);
+});
+
+test("action: Node step rejects a node that fails the probe and shows why", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fake-node-"));
+  writeFileSync(
+    join(dir, "node"),
+    '#!/bin/sh\ncase "$1" in --version) echo v22.0.0 ;; *) echo "Error: Failed to set ECDH curve" >&2; exit 1 ;; esac\n',
+  );
+  chmodSync(join(dir, "node"), 0o755);
+  const r = runNodeStep(dir);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /not using .*v22\.0\.0: .*Failed to set ECDH curve/);
+  assert.match(r.stdout, /::error::no node 24 on this Plan9 runner/);
 });

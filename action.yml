@@ -77,13 +77,14 @@ runs:
         NODE_VERSION: "24.20.0"
       run: |
         set -euo pipefail
-        probe='process.versions.node.split(".")[0] === "24" && require("tls").createSecureContext({ecdhCurve: "X25519MLKEM768"}) && console.log("ok")'
-        if command -v node >/dev/null && [ "$(node -e "$probe" 2>/dev/null || true)" = "ok" ]; then
-          echo "using $(command -v node) $(node --version), OpenSSL $(node -p process.versions.openssl), X25519MLKEM768 ok"
-          exit 0
-        fi
+        probe='try { if (process.versions.node.split(".")[0] !== "24") throw new Error("not the 24 line"); require("tls").createSecureContext({ecdhCurve: "X25519MLKEM768"}); console.log("ok") } catch (e) { console.log(e.message) }'
         if command -v node >/dev/null; then
-          echo "not using $(command -v node) $(node --version): not node 24 with X25519MLKEM768"
+          got="$(node -e "$probe" 2>&1 || true)"
+          if [ "$got" = "ok" ]; then
+            echo "using $(command -v node) $(node --version), OpenSSL $(node -p process.versions.openssl), X25519MLKEM768 ok"
+            exit 0
+          fi
+          echo "not using $(command -v node) $(node --version): ${got//$'\n'/ }"
         fi
         case "$RUNNER_OS" in
           Linux) os=linux; sha=(sha256sum) ;;
@@ -107,8 +108,9 @@ runs:
           { echo "::error::checksum mismatch for ${file}"; exit 1; }
         tar -xJf "$dl/$file" -C "$dl/bin" --strip-components=2 "$top/bin/node"
         rm -f "$dl/$file" "$dl/SHASUMS256.txt"
-        [ "$("$dl/bin/node" -e "$probe" 2>/dev/null || true)" = "ok" ] ||
-          { echo "::error::node ${NODE_VERSION} does not offer X25519MLKEM768"; exit 1; }
+        got="$("$dl/bin/node" -e "$probe" 2>&1 || true)"
+        [ "$got" = "ok" ] ||
+          { echo "::error::node ${NODE_VERSION} does not offer X25519MLKEM768: ${got//$'\n'/ }"; exit 1; }
         echo "$dl/bin" >> "$GITHUB_PATH"
         echo "downloaded $("$dl/bin/node" --version), OpenSSL $("$dl/bin/node" -p process.versions.openssl), X25519MLKEM768 ok"
 
