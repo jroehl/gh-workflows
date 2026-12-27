@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createSecureContext } from "node:tls";
 import { join } from "node:path";
 import { main } from "../bin/pr-critic.mjs";
 import { fakeFetch, oaReply, orReply, tempRepo, withEnv } from "./helpers.mjs";
@@ -35,8 +36,12 @@ function inputDefaults() {
 }
 
 function reviewStep() {
-  const start = ACTION.findIndex((l) => l.trim() === "- name: Review");
-  assert.ok(start > 0, "no Review step in action.yml");
+  return step("Review");
+}
+
+function step(name) {
+  const start = ACTION.findIndex((l) => l.trim() === `- name: ${name}`);
+  assert.ok(start > 0, `no ${name} step in action.yml`);
   const env = {};
   let i = start + 1;
   while (ACTION[i].trim() !== "env:") i++;
@@ -182,4 +187,83 @@ test("action: this repo's workflow passes both credit keys and no-skip on /criti
 
 test("action: bash -n accepts the Review step", () => {
   execFileSync("bash", ["-n", "-c", reviewStep().run]);
+});
+
+test("action: bash -n accepts the Node step", () => {
+  execFileSync("bash", ["-n", "-c", step("Node").run]);
+});
+
+// The Node step decides which node sends the diff, so both branches are pinned here
+// without reaching nodejs.org: an unknown RUNNER_OS ends the download branch early.
+function runNodeStep(pathDir) {
+  const { env, run } = step("Node");
+  const dir = mkdtempSync(join(tmpdir(), "node-step-"));
+  return spawnSync("bash", ["-c", run], {
+    encoding: "utf8",
+    env: {
+      PATH: `${pathDir}:/usr/bin:/bin`,
+      NODE_VERSION: JSON.parse(env.NODE_VERSION),
+      RUNNER_OS: "Plan9",
+      RUNNER_ARCH: "X64",
+      RUNNER_TEMP: dir,
+      GITHUB_PATH: join(dir, "path"),
+    },
+  });
+}
+
+// The runtime running these tests stands in for a runner's node; the stubs below only
+// change the major it reports, so the TLS half of the probe stays real.
+const runtimeHasPq = (() => {
+  try {
+    createSecureContext({ ecdhCurve: "X25519MLKEM768" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+function stubNode(major, { warn = false } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "stub-node-"));
+  const v = `${major}.0.0`;
+  writeFileSync(
+    join(dir, "fake.cjs"),
+    `Object.defineProperty(process, "versions", { value: { ...process.versions, node: "${v}" } });\n` +
+      (warn ? `process.stderr.write("(node:1) Warning: something at startup\\n");\n` : ""),
+  );
+  writeFileSync(join(dir, "node"), `#!/bin/sh\nexec "${process.execPath}" --require "${join(dir, "fake.cjs")}" "$@"\n`);
+  chmodSync(join(dir, "node"), 0o755);
+  return dir;
+}
+
+test("action: Node step reuses the runtime's own node when it offers X25519MLKEM768", { skip: !runtimeHasPq || +process.versions.node.split(".")[0] < 24 }, () => {
+  const r = runNodeStep(join(process.execPath, ".."));
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^using .* X25519MLKEM768 ok$/m);
+});
+
+test("action: Node step rejects a node older than 24 even when its TLS passes", { skip: !runtimeHasPq }, () => {
+  const r = runNodeStep(stubNode(22));
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /not using .*: older than 24/);
+  assert.match(r.stdout, /::error::no node >= 24 on this Plan9 runner/);
+});
+
+test("action: Node step accepts a newer major that passes the probe, despite a startup warning", { skip: !runtimeHasPq }, () => {
+  const r = runNodeStep(stubNode(26, { warn: true }));
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^using .* X25519MLKEM768 ok$/m);
+  assert.doesNotMatch(r.stdout, /not using/);
+});
+
+test("action: Node step rejects a node that fails the probe and shows why", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fake-node-"));
+  writeFileSync(
+    join(dir, "node"),
+    '#!/bin/sh\ncase "$1" in --version) echo v22.0.0 ;; *) echo "Error: Failed to set ECDH curve" >&2; exit 1 ;; esac\n',
+  );
+  chmodSync(join(dir, "node"), 0o755);
+  const r = runNodeStep(dir);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /not using .*v22\.0\.0: .*Failed to set ECDH curve/);
+  assert.match(r.stdout, /::error::no node >= 24 on this Plan9 runner/);
 });

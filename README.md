@@ -191,7 +191,7 @@ permissions:
 
 jobs:
   review:
-    runs-on: ubuntu-22.04   # or a self-hosted label where you have runners
+    runs-on: ubuntu-24.04   # or a self-hosted label where you have runners
     steps:
       - uses: actions/checkout@v4
         with:
