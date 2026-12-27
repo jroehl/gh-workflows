@@ -25,9 +25,9 @@ that way, or this line needs an install step and the guarantee weakens.
 
 ## Node comes from nodejs.org, not actions/setup-node
 
-The `Node` step uses a `node` already on PATH only when it is the 24 line and its TLS
+The `Node` step uses a `node` already on PATH only when it is 24 or newer and its TLS
 accepts the post-quantum group `X25519MLKEM768` (a probe, not a version compare: a distro
-build on an older system OpenSSL fails it), and otherwise downloads one pinned
+build on an older system OpenSSL fails it), and otherwise downloads one pinned 24.x
 release, checks it against `SHASUMS256.txt` and unpacks `bin/node` alone into
 `$RUNNER_TEMP`. setup-node wrote ~0.46 GB per review into the tool cache of the self-hosted
 runners, whose SSD is wearing out; this writes ~120 MB. It only works because the CLI has
